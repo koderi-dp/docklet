@@ -39,7 +39,7 @@ wails3 task dev:browser BROWSER_PORT=9260 BROWSER_BACKEND_PORT=9261  # other por
 
 ```
 cd frontend && npx tsc --noEmit && npm test && npm run build && cd ..
-go vet . ./internal/... && go test ./internal/...
+go vet . ./internal/... ./cmd/... && go test ./internal/... ./cmd/...
 ```
 
 - `main.go` embeds `frontend/dist`, so build the frontend before running Go commands on the main package.
