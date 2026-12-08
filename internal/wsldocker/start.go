@@ -35,7 +35,11 @@ func Start(ctx context.Context, ex Exec, distro string) (Facts, error) {
 			return f, err
 		}
 		if time.Now().After(deadline) {
-			return f, errors.New("the Docker service was started but the daemon is not answering yet; check `journalctl -u docker` or /var/log/docker.log in the distribution")
+			msg := "the Docker service was started but the daemon is not answering yet; check `journalctl -u docker` or /var/log/docker.log in the distribution"
+			if log := journalTail(ctx, ex, distro, f.Systemd); log != "" {
+				msg += ". Last log lines: " + log
+			}
+			return f, errors.New(msg)
 		}
 		select {
 		case <-ctx.Done():
@@ -43,4 +47,21 @@ func Start(ctx context.Context, ex Exec, distro string) (Facts, error) {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// journalTail returns the last lines of the Docker service log, or "" when they cannot be read.
+func journalTail(ctx context.Context, ex Exec, distro string, systemd bool) string {
+	if !systemd {
+		return ""
+	}
+	var lines []string
+	read := root("journalctl", "-u", "docker", "-n", "5", "--no-pager", "-o", "cat")
+	if err := ex.Run(ctx, distro, read, func(l string) {
+		if l != "" {
+			lines = append(lines, l)
+		}
+	}); err != nil {
+		return ""
+	}
+	return tail(lines, 5)
 }

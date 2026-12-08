@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -45,6 +46,7 @@ func wslArgs(distro string, c Cmd) []string {
 
 func (wslExec) Run(ctx context.Context, distro string, c Cmd, onLine func(string)) error {
 	cmd := exec.CommandContext(ctx, "wsl.exe", wslArgs(distro, c)...)
+	cmd.Env = append(os.Environ(), "WSL_UTF8=1") // wsl.exe's own messages are UTF-16 without it
 	hideWindow(cmd)
 	if c.Stdin != "" {
 		cmd.Stdin = strings.NewReader(c.Stdin)
