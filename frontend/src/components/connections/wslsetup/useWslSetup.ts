@@ -5,6 +5,8 @@ import { useOpsStore } from "@/hooks/useOperations";
 import type { RowTone } from "@/lib/onboardingDetect";
 
 export const SETUP_KIND = "wsl.setup";
+/** A run without the distribution stage: only the Windows side (and, for the TCP listener, the engine's settings). */
+export const TOOLS_KIND = "wsl.setup-windows";
 
 /** The stages that lead to a running engine. The Windows tools (CLI, proxy, DOCKER_HOST) are a separate, optional part. */
 export const ENGINE_STAGES = ["wsl", "wslconfig", "distro", "engine"];
@@ -47,25 +49,23 @@ export function engineOptions(c: SetupChoices): WSLSetupOptions {
   };
 }
 
-export const setupPlanKey = (c: SetupChoices) => ["wsl-setup-plan", c.linuxUser, c.wslConfig] as const;
-
-/** Read-only inspection of this computer: where each stage stands and what it would run. */
-export function useSetupPlan(c: SetupChoices, enabled = true) {
+/** Read-only inspection of this computer: where each of the stages stands and what it would run. */
+export function useSetupPlan(options: WSLSetupOptions, stages: string[], enabled = true) {
   return useQuery({
-    queryKey: setupPlanKey(c),
-    queryFn: () => ConnectionService.WSLSetupPlan(engineOptions(c), ENGINE_STAGES),
-    enabled: enabled && linuxUserError(c.linuxUser) === null,
+    queryKey: ["wsl-setup-plan", JSON.stringify(options), stages.join(",")],
+    queryFn: () => ConnectionService.WSLSetupPlan(options, stages),
+    enabled,
     retry: false,
     staleTime: 0,
   });
 }
 
-/** The setup operation with this id, or else the one that is running now. */
-export function useSetupOperation(id?: string): Operation | undefined {
+/** The operation with this id, or else the one of this kind that is running now. */
+export function useSetupOperation(kind: string, id?: string): Operation | undefined {
   return useOpsStore((s) => {
     if (id) return s.ops[id];
     return Object.values(s.ops)
-      .filter((o) => o.kind === SETUP_KIND && o.status === OperationStatus.OpRunning)
+      .filter((o) => o.kind === kind && o.status === OperationStatus.OpRunning)
       .sort((a, b) => b.startedAt - a.startedAt)[0];
   });
 }
@@ -107,4 +107,37 @@ export function setupNext(plan: WSLSetupPlan | undefined): SetupNext {
   const first = todo[0];
   if (first.needsReboot) return { kind: "run", label: "Install WSL", admin: first.needsAdmin };
   return { kind: "run", label: "Set up Docker", admin: todo.some((s) => s.needsAdmin) };
+}
+
+export interface ToolsChoices {
+  /** Start the distribution (and the proxy) at Windows login. */
+  autostart: boolean;
+  /** Also let dockerd listen on 127.0.0.1:2375, without authentication. */
+  tcp: boolean;
+  /** Run a container, a build and a Compose project afterwards. */
+  test: boolean;
+}
+
+export const DEFAULT_TOOLS: ToolsChoices = { autostart: true, tcp: false, test: false };
+export const TCP_PORT = 2375;
+
+/** The options of the Windows side for an engine that already runs in this distribution. Users and .wslconfig are left alone. */
+export function toolsOptions(distro: string, c: ToolsChoices): WSLSetupOptions {
+  return {
+    distro,
+    linuxUser: "",
+    port: c.tcp ? TCP_PORT : 0,
+    noAutostart: !c.autostart,
+    noWslConfig: true,
+    noProxy: false,
+    skipSmokeTest: !c.test,
+    test: c.test,
+    upgrade: false,
+    force: false,
+  };
+}
+
+/** The engine stage is part of it only for the TCP listener, which is a setting of dockerd. */
+export function toolsStages(c: ToolsChoices): string[] {
+  return [...(c.tcp ? ["engine"] : []), "cli", "proxy", "windows", "verify"];
 }

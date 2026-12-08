@@ -55,7 +55,7 @@ What I wanted was a simple, good-looking desktop app that connects to the contai
 - WSL2, named pipe, Unix socket, SSH, TCP with TLS, and Docker CLI contexts
 - Podman through its Docker-compatible API: Podman machines and sockets are detected, and the engine is labelled Podman. Tested with a Podman 6 machine on Windows.
 - Disk usage, events, host ports and one-click cleanup with clear confirmations
-- On Windows: install Docker Engine in a WSL distribution, see its memory and disk use, reclaim memory or restart it
+- On Windows: set up WSL, a distribution and Docker Engine in it from scratch, optionally make `docker` work in Windows terminals ([how it works](docs/WSL-SETUP.md)), see the distribution's memory and disk use, reclaim memory or restart it
 
 **App**
 - First-run setup that finds your Docker engines and connects to one

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WSLSetupStageState, type WSLSetupPlan, type WSLSetupStage } from "@bindings/model";
-import { currentStage, DEFAULT_CHOICES, engineOptions, linuxUserError, setupNext, stageTone } from "./useWslSetup";
+import { currentStage, DEFAULT_CHOICES, DEFAULT_TOOLS, engineOptions, linuxUserError, setupNext, stageTone, toolsOptions, toolsStages } from "./useWslSetup";
 
 const stage = (id: string, state: WSLSetupStageState, extra: Partial<WSLSetupStage> = {}): WSLSetupStage => ({
   id, title: id, state, detail: `${id} detail`, needsAdmin: false, needsReboot: false, steps: [], warnings: [], ...extra,
@@ -69,5 +69,24 @@ describe("stageTone", () => {
     expect(stageTone(stage("engine", blocked))).toBe("warn");
     expect(stageTone(stage("distro", todo))).toBe("none");
     expect(stageTone(stage("wslconfig", skipped))).toBe("none");
+  });
+});
+
+describe("toolsOptions and toolsStages", () => {
+  it("by default touches only the Windows side: no TCP listener, no engine stage, no smoke tests, no users, no .wslconfig", () => {
+    expect(toolsOptions("Ubuntu", DEFAULT_TOOLS)).toEqual({
+      distro: "Ubuntu", linuxUser: "", port: 0, noAutostart: false, noWslConfig: true, noProxy: false, skipSmokeTest: true, test: false, upgrade: false, force: false,
+    });
+    expect(toolsStages(DEFAULT_TOOLS)).toEqual(["cli", "proxy", "windows", "verify"]);
+  });
+
+  it("adds the engine stage and the port only for the TCP listener", () => {
+    const c = { ...DEFAULT_TOOLS, tcp: true };
+    expect(toolsOptions("Debian", c).port).toBe(2375);
+    expect(toolsStages(c)).toEqual(["engine", "cli", "proxy", "windows", "verify"]);
+  });
+
+  it("runs the tests only when asked, and leaves login entries out when unticked", () => {
+    expect(toolsOptions("Debian", { autostart: false, tcp: false, test: true })).toMatchObject({ noAutostart: true, skipSmokeTest: false, test: true });
   });
 });

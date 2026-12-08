@@ -21,6 +21,7 @@ import { engineVersionLabel } from "@/lib/engineKind";
 import { ErrorWithDiagnostics } from "@/components/connections/DiagnosticsBlock";
 import { TypeIcon, endpointSummary, engineSummary, typeLabel } from "@/components/connections/connectionMeta";
 import { WslDockerSetup } from "@/components/connections/wslinstall/WslDockerSetup";
+import { WindowsToolsCard } from "@/components/connections/wslsetup/WindowsTools";
 import { useConnectionActions } from "@/components/connections/useConnectionActions";
 import { useConnections, useConnectionStatus } from "@/hooks/useActiveConnection";
 import { useUI } from "@/stores/uiStore";
@@ -158,6 +159,7 @@ function ConnectionCard({ c }: { c: ConnectionProfile }) {
       {dockerMissing && (
         <WslDockerSetup className="mt-2" distro={c.wslDistro as string} successAction={{ label: "Connect", run: () => void connect(c.id) }} />
       )}
+      {state === ConnectionState.StateConnected && c.type === ConnectionType.ConnWSL && c.wslDistro && <WindowsToolsCard className="mt-2" distro={c.wslDistro} />}
     </li>
   );
 }

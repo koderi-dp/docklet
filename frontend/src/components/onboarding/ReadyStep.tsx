@@ -1,4 +1,6 @@
 import { Check, Loader2 } from "lucide-react";
+import { ConnectionType } from "@bindings/model";
+import { WindowsToolsCard } from "@/components/connections/wslsetup/WindowsTools";
 import { SettingRow } from "@/components/settings/SettingRow";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -79,6 +81,7 @@ export function ReadyStep({ ob, finishing, onFinish }: { ob: Onboarding; finishi
             {status?.serverVersion ? ` · ${engineVersionLabel(status.kind, status.serverVersion)}` : ""}
           </p>
         </Panel>
+        {profile?.type === ConnectionType.ConnWSL && profile.wslDistro && <WindowsToolsCard distro={profile.wslDistro} className="bg-card" />}
         <Preferences />
       </div>
     </StepFrame>

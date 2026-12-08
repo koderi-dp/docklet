@@ -144,3 +144,19 @@ func TestWSLConfigFix_ShownThenApplied(t *testing.T) {
 		t.Fatalf("%+v", fix)
 	}
 }
+
+func TestWSLSetup_WindowsSideIsItsOwnKindOfOperation(t *testing.T) {
+	h := &setupHost{files: map[string]string{}}
+	m := ops.New(nil)
+	s := &ConnectionService{Ops: m, WSLHost: h, WSLExec: noDistro{t}}
+	op, err := s.RunWSLSetup(context.Background(), model.WSLSetupOptions{Distro: "Ubuntu", NoWSLConfig: true, SkipSmokeTest: true},
+		[]string{model.WSLStageCLI, model.WSLStageProxy, model.WSLStageWindows, model.WSLStageVerify})
+	if err != nil || op.Kind != kindWSLTools || op.Resource != "Ubuntu" {
+		t.Fatalf("%v %+v", err, op)
+	}
+	// Without WSL the Windows side cannot be set up, and it must not install WSL on its own.
+	done := waitOp(t, m, op.ID)
+	if done.Status != model.OpFailed || !strings.Contains(done.Error, "WSL is installed") || len(h.elevated) != 0 || len(h.files) != 0 {
+		t.Fatalf("%+v elevated=%v", done, h.elevated)
+	}
+}

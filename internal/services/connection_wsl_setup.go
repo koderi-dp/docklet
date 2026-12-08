@@ -12,7 +12,11 @@ import (
 	"docklet/internal/wslsetup"
 )
 
-const kindWSLSetup = "wsl.setup"
+const (
+	kindWSLSetup = "wsl.setup"
+	// kindWSLTools is a run that leaves the distribution stage out: the Windows side of an engine that exists.
+	kindWSLTools = "wsl.setup-windows"
+)
 
 var (
 	// setupRunning guards against two setups at once: they would install the same things.
@@ -95,7 +99,11 @@ func (s *ConnectionService) RunWSLSetup(ctx context.Context, opts model.WSLSetup
 	if total == 0 {
 		total = len(setupStageIDs)
 	}
-	return s.Ops.Start(ops.Spec{Kind: kindWSLSetup, Title: "Set up Docker in WSL (" + opts.Distro + ")", Resource: opts.Distro, Cancellable: true},
+	kind, title := kindWSLSetup, "Set up Docker in WSL ("+opts.Distro+")"
+	if len(stages) > 0 && !slices.Contains(stages, model.WSLStageDistro) {
+		kind, title = kindWSLTools, "Set up Docker for Windows terminals ("+opts.Distro+")"
+	}
+	return s.Ops.Start(ops.Spec{Kind: kind, Title: title, Resource: opts.Distro, Cancellable: true},
 		func(ctx context.Context, op *ops.Handle) error {
 			defer setupRunning.Store(false)
 			defer installing.Delete(opts.Distro)

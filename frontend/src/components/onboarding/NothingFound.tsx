@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Browser } from "@wailsio/runtime";
 import { Copy, ExternalLink } from "lucide-react";
 import { WslSetupFlow } from "@/components/connections/wslsetup/WslSetupFlow";
-import { useSetupOperation } from "@/components/connections/wslsetup/useWslSetup";
+import { SETUP_KIND, useSetupOperation } from "@/components/connections/wslsetup/useWslSetup";
 import { Button } from "@/components/ui/button";
 import { copyToClipboard } from "@/lib/clipboard";
 import { toastError } from "@/lib/errors";
@@ -18,7 +18,7 @@ function openUrl(url: string) {
 
 /** Windows without a distribution: Docklet can set one up, or the user does it by hand. */
 function WindowsNothingFound({ onRecheck }: { onRecheck: () => void }) {
-  const running = !!useSetupOperation();
+  const running = !!useSetupOperation(SETUP_KIND);
   const [open, setOpen] = useState(false);
   if (open || running) {
     return (
