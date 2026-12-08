@@ -40,11 +40,20 @@ type Plan struct {
 	DaemonStart string // "systemd" or "service"
 	// SystemdSteps are the extra steps appended when the user opts into enabling systemd.
 	SystemdSteps []Step
+
+	provision bool // built by BuildProvisionPlan: an installed engine is fine, Steps hold only what is missing
+	force     bool // continue although another Docker engine seems to run in WSL
 }
 
-// Options are the user's choices when installing.
+// Options are the user's choices when installing. The zero value installs the
+// engine and nothing more.
 type Options struct {
 	EnableSystemd bool
+	LinuxUser     string // create this user if missing, add it to sudo and docker, make it the default user
+	Port          int    // make dockerd also listen on 127.0.0.1:<Port>; 0 for no TCP listener. Needs systemd
+	MapCount      bool   // raise vm.max_map_count (search engines and databases in containers need it)
+	Upgrade       bool   // also upgrade the Docker packages that are already installed
+	Force         bool   // continue although another Docker engine seems to run in WSL
 }
 
 var unixUser = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
@@ -98,6 +107,18 @@ func BuildPlan(f Facts) Plan {
 
 // Preflight reports why the plan must not be run as it is, or nil when it may.
 func (p Plan) Preflight(removeConflicting bool) error {
+	if p.provision {
+		switch {
+		case !p.Supported:
+			return errors.New(p.Reason)
+		case p.Facts.ForeignDocker0() && !p.force:
+			return errors.New("a docker0 network interface exists but Docker is not installed in " + p.Facts.Distro +
+				". Another WSL distribution probably runs Docker already, and all distributions share one network. Stop it first, or force the setup")
+		case len(p.Remove) > 0 && !removeConflicting:
+			return errors.New("these installed packages conflict with Docker Engine and must be removed first: " + strings.Join(p.Remove, ", ") + ". Confirm their removal to continue")
+		}
+		return nil
+	}
 	switch {
 	case p.State == model.WSLStateRunning, p.State == model.WSLStateDaemonStopped:
 		return errors.New("Docker Engine is already installed in this distribution; start it instead of installing again")
@@ -141,6 +162,18 @@ func apt(args ...string) []string {
 func root(argv ...string) Cmd { return Cmd{Argv: argv, Root: true} }
 
 func installSteps(f Facts, remove []string) []Step {
+	s := packageSteps(f, remove, false)
+	if g, ok := groupStep(f); ok {
+		s = append(s, g)
+	}
+	s = append(s, startStep(f))
+	s = append(s, verifySteps()...)
+	return s
+}
+
+// packageSteps installs the Docker packages from Docker's apt repository. With
+// repoPresent the repository is already configured and is left as it is.
+func packageSteps(f Facts, remove []string, repoPresent bool) []Step {
 	var s []Step
 	if len(remove) > 0 {
 		s = append(s, Step{
@@ -149,32 +182,46 @@ func installSteps(f Facts, remove []string) []Step {
 			Cmd:   root(apt(append([]string{"remove", "-y"}, remove...)...)...), Timeout: aptTimeout,
 		})
 	}
-	s = append(s,
-		Step{Title: "Refresh package lists", Why: "Gets current package information before installing.",
-			Cmd: root(apt("update")...), Timeout: aptTimeout},
-		Step{Title: "Install ca-certificates and curl", Why: "Needed to download Docker's signing key over HTTPS.",
+	s = append(s, updateStep())
+	if !repoPresent {
+		s = append(s, repoSteps(f)...)
+	}
+	return append(s, Step{Title: "Install Docker Engine", Why: "Docker CE, the CLI, containerd, and the Buildx and Compose plugins from Docker's official repository.",
+		Cmd: root(apt(append([]string{"install", "-y"}, dockerPackages...)...)...), Timeout: 20 * time.Minute})
+}
+
+var dockerPackages = []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"}
+
+func updateStep() Step {
+	return Step{Title: "Refresh package lists", Why: "Gets current package information before installing.",
+		Cmd: root(apt("update")...), Timeout: aptTimeout}
+}
+
+// repoSteps adds Docker's signing key and apt repository.
+func repoSteps(f Facts) []Step {
+	return []Step{
+		{Title: "Install ca-certificates and curl", Why: "Needed to download Docker's signing key over HTTPS.",
 			Cmd: root(apt("install", "-y", "ca-certificates", "curl")...), Timeout: aptTimeout},
-		Step{Title: "Create the apt keyring directory", Why: "Docker's key is stored in /etc/apt/keyrings, the location apt recommends.",
+		{Title: "Create the apt keyring directory", Why: "Docker's key is stored in /etc/apt/keyrings, the location apt recommends.",
 			Cmd: root("install", "-m", "0755", "-d", "/etc/apt/keyrings"), Timeout: shortTime},
-		Step{Title: "Download Docker's signing key", Why: "Lets apt verify packages from Docker's repository.",
+		{Title: "Download Docker's signing key", Why: "Lets apt verify packages from Docker's repository.",
 			Cmd: root("curl", "-fsSL", "https://download.docker.com/linux/"+f.OS.ID+"/gpg", "-o", keyringPath), Timeout: shortTime},
-		Step{Title: "Make the key readable", Why: "apt reads the key as an unprivileged user.",
+		{Title: "Make the key readable", Why: "apt reads the key as an unprivileged user.",
 			Cmd: root("chmod", "a+r", keyringPath), Timeout: shortTime},
 		repoStep(f),
-		Step{Title: "Refresh package lists from Docker's repository", Why: "Makes Docker's packages available to install.",
+		{Title: "Refresh package lists from Docker's repository", Why: "Makes Docker's packages available to install.",
 			Cmd: root(apt("update")...), Timeout: aptTimeout},
-		Step{Title: "Install Docker Engine", Why: "Docker CE, the CLI, containerd, and the Buildx and Compose plugins from Docker's official repository.",
-			Cmd:     root(apt("install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin")...),
-			Timeout: 20 * time.Minute},
-	)
-	if f.User != "" && f.User != "root" && unixUser.MatchString(f.User) {
-		s = append(s, Step{Title: "Add " + f.User + " to the docker group",
-			Why: "Lets " + f.User + " use Docker without sudo. It applies the next time the distribution restarts.",
-			Cmd: root(usermodBin, "-aG", "docker", f.User), Timeout: shortTime})
 	}
-	s = append(s, startStep(f))
-	s = append(s, verifySteps()...)
-	return s
+}
+
+// groupStep adds the distribution's default user to the docker group, when there is one to add.
+func groupStep(f Facts) (Step, bool) {
+	if f.User == "" || f.User == "root" || !unixUser.MatchString(f.User) {
+		return Step{}, false
+	}
+	return Step{Title: "Add " + f.User + " to the docker group",
+		Why: "Lets " + f.User + " use Docker without sudo. It applies the next time the distribution restarts.",
+		Cmd: root(usermodBin, "-aG", "docker", f.User), Timeout: shortTime}, true
 }
 
 // RepoSources is the deb822 apt source for Docker's repository (the format Docker's guide uses).
@@ -247,6 +294,9 @@ func notes(f Facts) []string {
 		n = append(n, "The default user is root, which can already use Docker: no group change is needed.")
 	} else if f.User != "" && !unixUser.MatchString(f.User) {
 		n = append(n, "The default user name is unusual, so it was not added to the docker group automatically.")
+	}
+	if f.ForeignDocker0() {
+		n = append(n, "A docker0 network interface already exists, so another WSL distribution probably runs Docker. All distributions share one network: two engines running at once disturb each other.")
 	}
 	return n
 }

@@ -73,7 +73,7 @@ export function ChooseStep({ ob, onSkip }: { ob: Onboarding; onSkip: () => void 
       }
     >
       {nothing ? (
-        <NothingFound os={ob.report?.os ?? (isWindows ? "windows" : "linux")} />
+        <NothingFound os={ob.report?.os ?? (isWindows ? "windows" : "linux")} onRecheck={() => void ob.recheck()} />
       ) : (
         <>
           <div role="radiogroup" aria-label="Docker engine" className="space-y-2" onKeyDown={onKey}>

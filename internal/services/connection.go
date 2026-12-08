@@ -8,6 +8,7 @@ import (
 	"docklet/internal/model"
 	"docklet/internal/ops"
 	"docklet/internal/wsldocker"
+	"docklet/internal/wslsetup"
 )
 
 // ErrNotImplemented marks contract methods whose implementation is owned by a
@@ -22,6 +23,8 @@ type ConnectionService struct {
 	Ops *ops.Manager
 	// WSLExec runs commands inside WSL distributions; nil uses wsl.exe.
 	WSLExec wsldocker.Exec
+	// WSLHost is the Windows side of the Docker-in-WSL setup; nil uses this computer.
+	WSLHost wslsetup.Host
 	// EnvironmentHook may rewrite the detection result (test aid, see app_services.go); nil in normal use.
 	EnvironmentHook func(model.EnvironmentReport) model.EnvironmentReport
 }

@@ -59,6 +59,14 @@ jobs:
             fi
             mv bin/docklet.exe "dist/docklet-$VERSION-windows-$arch.exe"
             mv "bin/docklet-$arch-installer.exe" "dist/docklet-$VERSION-windows-$arch-installer.exe"
+            # docklet-setup: the command-line Docker-in-WSL setup, published next to the app (not in the installer).
+            GOARCH="$arch" wails3 task windows:build:setup "VERSION=$VERSION"
+            if [[ "$arch" == "amd64" ]]; then
+              reported="$(./bin/docklet-setup.exe -version)"
+              echo "$reported"
+              echo "$reported" | grep -qx "docklet-setup $VERSION"
+            fi
+            mv bin/docklet-setup.exe "dist/docklet-setup-$VERSION-windows-$arch.exe"
           done
           ls -l dist
 
