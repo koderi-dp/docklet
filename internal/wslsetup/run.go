@@ -23,12 +23,27 @@ type Reporter struct {
 // Result says what a run did.
 type Result struct {
 	Changed bool // something was installed or changed
-	// Pending are the stages that still have work this version does not do.
+	// Checks are the results of the verification at the end; a failed one means the setup is not usable as it is.
+	Checks []model.WSLSetupCheck
+	// DockerHost is the user variable DOCKER_HOST after the run.
+	DockerHost string
+	// Pending are stages that still have work after the run.
 	Pending []model.WSLSetupStage
 }
 
-// appliedStages are the stages Run carries out, in order.
-var appliedStages = []string{model.WSLStageWSL, model.WSLStageWSLConfig, model.WSLStageDistro, model.WSLStageEngine}
+// Failed says whether a check of the verification failed.
+func (r Result) Failed() bool {
+	for _, c := range r.Checks {
+		if !c.OK {
+			return true
+		}
+	}
+	return false
+}
+
+// appliedStages are the stages Run carries out, in order. Verification follows them.
+var appliedStages = []string{model.WSLStageWSL, model.WSLStageWSLConfig, model.WSLStageDistro, model.WSLStageEngine,
+	model.WSLStageCLI, model.WSLStageProxy, model.WSLStageWindows}
 
 type runner struct {
 	h   Host
@@ -64,6 +79,9 @@ func Run(ctx context.Context, h Host, ex wsldocker.Exec, o model.WSLSetupOptions
 		case id == model.WSLStageEngine && st.State != model.WSLSetupBlocked && contains(f.Distros, o.Distro):
 			// Decided inside: a stopped distribution has to be started before it can be judged.
 			changed, err = r.engine(ctx)
+		case id == model.WSLStageWindows && st.State != model.WSLSetupBlocked:
+			// Decided inside: DOCKER_HOST depends on whether the proxy really came up.
+			changed, err = r.configureWindows(ctx, f)
 		case st.State == model.WSLSetupBlocked:
 			err = errors.New(st.Detail)
 		case st.State == model.WSLSetupTodo:
@@ -82,7 +100,16 @@ func Run(ctx context.Context, h Host, ex wsldocker.Exec, o model.WSLSetupOptions
 			return res, fmt.Errorf("%s: %w", st.Title, err)
 		}
 	}
-	final := BuildPlan(Inspect(ctx, h, ex, o), o)
+	if rep.Stage != nil {
+		rep.Stage("Verification")
+	}
+	res.Checks = r.verify(ctx, res.Changed)
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+	last := Inspect(ctx, h, ex, o)
+	res.DockerHost = last.DockerHost
+	final := BuildPlan(last, o)
 	for _, st := range final.Stages {
 		if st.ID != model.WSLStageVerify && (st.State == model.WSLSetupTodo || st.State == model.WSLSetupBlocked) {
 			res.Pending = append(res.Pending, st)
@@ -108,6 +135,10 @@ func (r runner) apply(ctx context.Context, id string, f Facts) (bool, error) {
 		return r.createWSLConfig(ctx, f)
 	case model.WSLStageDistro:
 		return r.installDistro(ctx)
+	case model.WSLStageCLI:
+		return r.installCLI(ctx, f)
+	case model.WSLStageProxy:
+		return r.installProxy(ctx, f)
 	}
 	return false, fmt.Errorf("stage %s cannot be carried out", id)
 }

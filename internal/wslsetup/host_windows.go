@@ -6,7 +6,10 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,9 +34,13 @@ func NewHost() (Host, error) {
 	return winHost{dirs: d}, nil
 }
 
-func (winHost) Run(ctx context.Context, exe string, args []string, onLine func(string)) (int, error) {
+func (h winHost) Run(ctx context.Context, exe string, args []string, onLine func(string)) (int, error) {
+	return h.RunEnv(ctx, nil, exe, args, onLine)
+}
+
+func (winHost) RunEnv(ctx context.Context, env []string, exe string, args []string, onLine func(string)) (int, error) {
 	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Env = append(os.Environ(), "WSL_UTF8=1")                                        // wsl.exe's own messages are UTF-16 without it
+	cmd.Env = append(append(os.Environ(), "WSL_UTF8=1"), env...)                        // wsl.exe's own messages are UTF-16 without WSL_UTF8
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -88,10 +95,10 @@ func userValue(key, name string) (string, bool) {
 }
 
 func (winHost) RunKey(name string) (string, bool) {
-	return userValue(`Software\Microsoft\Windows\CurrentVersion\Run`, name)
+	return userValue(runKey, name)
 }
 
-func (winHost) UserEnv(name string) (string, bool) { return userValue(`Environment`, name) }
+func (winHost) UserEnv(name string) (string, bool) { return userValue(envKey, name) }
 
 // PipeExists lists the pipe directory instead of opening the pipe, which would
 // count as a client connecting to it.
@@ -229,4 +236,116 @@ func (winHost) RunElevated(ctx context.Context, exe string, args []string) (int,
 		return -1, err
 	}
 	return int(code), nil
+}
+
+func (winHost) WriteFile(path string, data []byte) error { return os.WriteFile(path, data, 0o644) }
+func (winHost) MkdirAll(path string) error               { return os.MkdirAll(path, 0o755) }
+func (winHost) RemoveAll(path string) error              { return os.RemoveAll(path) }
+
+const (
+	runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+	envKey = `Environment`
+)
+
+func setUserValue(key, name, value string) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	return k.SetStringValue(name, value)
+}
+
+func (winHost) SetRunKey(name, value string) error { return setUserValue(runKey, name, value) }
+
+func (winHost) DeleteRunKey(name string) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	if err := k.DeleteValue(name); err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+var sendMessageTimeout = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
+
+func (winHost) SetUserEnv(name, value string) error {
+	if err := setUserValue(envKey, name, value); err != nil {
+		return err
+	}
+	// Tell running programs (Explorer above all) that the environment changed, so
+	// terminals opened from now on see the new value.
+	const (
+		hwndBroadcast   = 0xffff
+		wmSettingChange = 0x001A
+		smtoAbortIfHung = 0x0002
+	)
+	what, _ := windows.UTF16PtrFromString("Environment")
+	var result uintptr
+	_, _, _ = sendMessageTimeout.Call(hwndBroadcast, wmSettingChange, 0, uintptr(unsafe.Pointer(what)), smtoAbortIfHung, 5000, uintptr(unsafe.Pointer(&result)))
+	return nil
+}
+
+func (winHost) KillProcess(image string) error {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(snap)
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	var first error
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), image) {
+			continue
+		}
+		p, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, e.ProcessID)
+		if err == nil {
+			err = windows.TerminateProcess(p, 1)
+			windows.CloseHandle(p)
+		}
+		if err != nil && first == nil {
+			first = fmt.Errorf("stopping %s (process %d): %w", image, e.ProcessID, err)
+		}
+	}
+	return first
+}
+
+func (winHost) StartDetached(exe string, args []string) error {
+	cmd := exec.Command(exe, args...)
+	const detachedProcess, newProcessGroup = 0x00000008, 0x00000200
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachedProcess | newProcessGroup}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+func (winHost) Fetch(ctx context.Context, url string, max int64) ([]byte, error) {
+	if !strings.HasPrefix(url, "https://") {
+		return nil, errors.New("only https addresses are downloaded")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the server answered %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("the download is larger than %d MB", max>>20)
+	}
+	return data, nil
 }

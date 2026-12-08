@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"docklet/internal/model"
 	"docklet/internal/wsldocker"
@@ -33,6 +34,79 @@ type fakeHost struct {
 	elevExit int
 	elevErr  error
 	onRun    func(key string) // called before a program "runs", to change what later calls see
+
+	muts      []string                         // everything that was changed, in order
+	envs      []string                         // extra environment of each RunEnv call
+	onStart   func()                           // called when a program is started detached
+	downloads map[string][]byte                // url -> content
+	respond   func(key string) ([]string, int) // answers programs that are not in out
+}
+
+// pause never waits in tests.
+func init() { pause = func(context.Context, time.Duration) {} }
+
+func (h *fakeHost) note(what string) { h.muts = append(h.muts, what) }
+
+func (h *fakeHost) RunEnv(ctx context.Context, env []string, exe string, args []string, onLine func(string)) (int, error) {
+	h.envs = append(h.envs, strings.Join(env, ","))
+	return h.Run(ctx, exe, args, onLine)
+}
+func (h *fakeHost) WriteFile(p string, data []byte) error {
+	if h.files == nil {
+		h.files = map[string]string{}
+	}
+	h.files[p] = string(data)
+	h.note("write " + p)
+	return nil
+}
+func (h *fakeHost) MkdirAll(string) error { return nil }
+func (h *fakeHost) RemoveAll(p string) error {
+	for f := range h.files {
+		if strings.HasPrefix(f, p) {
+			delete(h.files, f)
+		}
+	}
+	return nil
+}
+func (h *fakeHost) SetRunKey(name, value string) error {
+	if h.runKeys == nil {
+		h.runKeys = map[string]string{}
+	}
+	h.runKeys[name] = value
+	h.note("runkey " + name)
+	return nil
+}
+func (h *fakeHost) DeleteRunKey(name string) error {
+	delete(h.runKeys, name)
+	h.note("delete runkey " + name)
+	return nil
+}
+func (h *fakeHost) SetUserEnv(name, value string) error {
+	if h.env == nil {
+		h.env = map[string]string{}
+	}
+	h.env[name] = value
+	h.note("env " + name + "=" + value)
+	return nil
+}
+func (h *fakeHost) KillProcess(image string) error {
+	delete(h.procs, image)
+	h.note("kill " + image)
+	return nil
+}
+func (h *fakeHost) StartDetached(exe string, args []string) error {
+	h.note("start " + exe + " " + strings.Join(args, " "))
+	if h.onStart != nil {
+		h.onStart()
+	}
+	return nil
+}
+func (h *fakeHost) Fetch(_ context.Context, url string, _ int64) ([]byte, error) {
+	h.note("fetch " + url)
+	if d, ok := h.downloads[url]; ok {
+		return d, nil
+	}
+	return nil, fs.ErrNotExist
 }
 
 func (h *fakeHost) IsAdmin() bool { return h.admin }
@@ -57,10 +131,17 @@ func (h *fakeHost) Run(_ context.Context, exe string, args []string, onLine func
 	if h.onRun != nil {
 		h.onRun(key)
 	}
-	for _, l := range h.out[key] {
+	if lines, ok := h.out[key]; ok || h.respond == nil {
+		for _, l := range lines {
+			onLine(l)
+		}
+		return h.exit[key], nil
+	}
+	lines, exit := h.respond(key)
+	for _, l := range lines {
 		onLine(l)
 	}
-	return h.exit[key], nil
+	return exit, nil
 }
 func (h *fakeHost) LookPath(exe string) (string, bool) { p, ok := h.paths[exe]; return p, ok }
 func (h *fakeHost) ReadFile(p string) ([]byte, error) {
@@ -336,8 +417,10 @@ func TestBuildPlan_ProxyStepsCoverOnlyWhatDiffers(t *testing.T) {
 	}
 	f = configured()
 	f.RunProxy = `conhost.exe --headless "C:\old\docker-wsl-proxy.exe"`
-	if got := commands(stage(t, BuildPlan(f, scriptOptions()), model.WSLStageProxy)); got != "set login entry DockerWslProxy" {
-		t.Fatalf("%s", got)
+	// A changed login entry means the running copy serves another distribution or path: it is started again.
+	s = stage(t, BuildPlan(f, scriptOptions()), model.WSLStageProxy)
+	if len(s.Steps) != 2 || s.Steps[0].Command != "set login entry DockerWslProxy" || !strings.HasPrefix(s.Steps[1].Command, "conhost.exe") {
+		t.Fatalf("%s", commands(s))
 	}
 }
 

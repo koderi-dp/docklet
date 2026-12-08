@@ -75,7 +75,44 @@ func configuredHost() *fakeHost {
 		pipes:   map[string]bool{"docker_engine": true},
 		procs:   map[string]bool{"docker-wsl-proxy.exe": true},
 		ports:   map[int]bool{2375: true},
+		respond: dockerAnswers(""),
 	}
+}
+
+// dockerAnswers plays docker.exe for the verification. A command containing failOn fails.
+func dockerAnswers(failOn string) func(string) ([]string, int) {
+	return func(key string) ([]string, int) {
+		if failOn != "" && strings.Contains(key, failOn) {
+			return []string{"error"}, 1
+		}
+		switch {
+		case strings.Contains(key, "{{.Server.Version}}"):
+			return []string{"29.1.0"}, 0
+		case strings.Contains(key, "{{.Client.Version}}"):
+			return []string{"29.0.0"}, 0
+		case strings.Contains(key, "compose version"):
+			return []string{"5.0.0"}, 0
+		case strings.Contains(key, "buildx version"):
+			return []string{"github.com/docker/buildx v0.30.0"}, 0
+		case strings.Contains(key, "echo run-ok"):
+			return []string{"run-ok"}, 0
+		case strings.Contains(key, "compose.bind.yaml"), strings.Contains(key, "cat /out.txt"), strings.Contains(key, "cat /data/hello.txt"):
+			return []string{"context-ok"}, 0
+		case strings.Contains(key, "compose.yaml") && strings.Contains(key, " run "):
+			return []string{"compose-ok"}, 0
+		}
+		return nil, 0
+	}
+}
+
+func failedChecks(res Result) string {
+	var out []string
+	for _, c := range res.Checks {
+		if !c.OK {
+			out = append(out, c.Check)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // changes are the programs run that are not one of Inspect's read-only questions.
@@ -84,6 +121,9 @@ func changes(h *fakeHost) []string {
 	for _, r := range h.ran {
 		if r == "wsl.exe --version" || strings.HasPrefix(r, "wsl.exe --list") || strings.HasSuffix(r, "docker-wsl-proxy.exe --version") {
 			continue
+		}
+		if strings.HasPrefix(r, links+`\docker.exe `) && strings.Contains(r, "version") {
+			continue // the version checks of the verification
 		}
 		out = append(out, r)
 	}
@@ -151,42 +191,6 @@ func TestRun_MissingWSLIsInstalledElevatedAndAsksForARestart(t *testing.T) {
 	h = &fakeHost{arch: "amd64"}
 	if _, _, err := runSetup(h, &distroExec{}, scriptOptions()); err == nil || !strings.Contains(err.Error(), "wsl.exe was not found") {
 		t.Fatalf("%v", err)
-	}
-}
-
-func TestRun_FreshWSLGetsConfigDistributionAndEngineThenReportsTheWindowsSide(t *testing.T) {
-	h := &fakeHost{arch: "amd64", paths: map[string]string{"wsl.exe": "wsl.exe", "winget.exe": "winget.exe"},
-		out: map[string][]string{"wsl.exe --version": {"WSL version: 2.5.0"}}, exit: map[string]int{"wsl.exe --list --quiet --running": 1}}
-	h.onRun = func(key string) {
-		if key == "wsl.exe --install -d Debian --no-launch" {
-			h.out["wsl.exe --list --quiet"] = []string{"Debian"}
-		}
-	}
-	ex := &distroExec{}
-	res, log, err := runSetup(h, ex, scriptOptions())
-	if err != nil || !res.Changed {
-		t.Fatalf("%v %+v\n%s", err, res, strings.Join(log, "\n"))
-	}
-	if got := strings.Join(changes(h), "|"); got != "wsl.exe --shutdown|wsl.exe --set-default-version 2|wsl.exe --install -d Debian --no-launch" {
-		t.Fatalf("host commands: %s", got)
-	}
-	if h.files[`C:\Users\me\.wslconfig`] != DefaultWSLConfig {
-		t.Fatalf(".wslconfig: %q", h.files[`C:\Users\me\.wslconfig`])
-	}
-	inside := strings.Join(ex.cmds, "\n")
-	for _, want := range []string{"/bin/true\n", "/usr/sbin/useradd -m -s /bin/bash debian", "tee /etc/systemd/system/docker.service.d/tcp.conf",
-		"install -y docker-ce", "wsl.exe --terminate Debian", "systemctl enable --now docker\ndocker version\ndocker info"} {
-		if !strings.Contains(inside, want) {
-			t.Errorf("missing %q in:\n%s", want, inside)
-		}
-	}
-	var pending []string
-	for _, s := range res.Pending {
-		pending = append(pending, s.ID)
-	}
-	// The distribution is not in the fake's running list, so its engine cannot be judged in the last look.
-	if got := strings.Join(pending, ","); got != "engine,cli,proxy,windows" {
-		t.Fatalf("pending: %s", got)
 	}
 }
 

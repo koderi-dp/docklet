@@ -72,6 +72,23 @@ func (h *noWSLHost) RunElevated(_ context.Context, exe string, args []string) (i
 	return 0, h.elevErr
 }
 
+func (*noWSLHost) WriteFile(string, []byte) error { return errors.New("must not write") }
+func (*noWSLHost) MkdirAll(string) error          { return errors.New("must not write") }
+func (*noWSLHost) RemoveAll(string) error         { return errors.New("must not remove") }
+func (*noWSLHost) RunEnv(context.Context, []string, string, []string, func(string)) (int, error) {
+	return 1, nil
+}
+func (*noWSLHost) SetRunKey(string, string) error  { return errors.New("must not write") }
+func (*noWSLHost) DeleteRunKey(string) error       { return errors.New("must not write") }
+func (*noWSLHost) SetUserEnv(string, string) error { return errors.New("must not write") }
+func (*noWSLHost) KillProcess(string) error        { return errors.New("must not kill") }
+func (*noWSLHost) StartDetached(string, []string) error {
+	return errors.New("must not start")
+}
+func (*noWSLHost) Fetch(context.Context, string, int64) ([]byte, error) {
+	return nil, errors.New("must not download")
+}
+
 type noExec struct{}
 
 func (noExec) Run(context.Context, string, wsldocker.Cmd, func(string)) error {
@@ -126,5 +143,30 @@ func TestPrintPlan_ShowsStagesStepsInputsAndTheSummary(t *testing.T) {
 	printPlan(&b, model.WSLSetupPlan{NothingToDo: true})
 	if !strings.Contains(b.String(), "Nothing would be changed.") {
 		t.Fatalf("%q", b.String())
+	}
+}
+
+func TestReport_ExitCodeAndHintsFollowTheResult(t *testing.T) {
+	o := model.WSLSetupOptions{Distro: "Debian", LinuxUser: "debian"}
+	ok := []model.WSLSetupCheck{{Check: "docker CLI", OK: true, Detail: "client 29"}}
+	var b bytes.Buffer
+	if code := report(&b, o, wslsetup.Result{Checks: ok}); code != exitOK || !strings.Contains(b.String(), "Nothing was changed.") || strings.Contains(b.String(), "NEW terminal") {
+		t.Fatalf("%d %s", code, b.String())
+	}
+	b.Reset()
+	if code := report(&b, o, wslsetup.Result{Checks: ok, Changed: true, DockerHost: wslsetup.PipeHost}); code != exitOK ||
+		!strings.Contains(b.String(), "All checks passed.") || !strings.Contains(b.String(), "passwd debian") || !strings.Contains(b.String(), "work through docker-wsl-proxy") {
+		t.Fatalf("%d %s", code, b.String())
+	}
+	b.Reset()
+	bad := append(ok[:1:1], model.WSLSetupCheck{Check: "Run a container", Detail: "docker run alpine"})
+	if code := report(&b, o, wslsetup.Result{Checks: bad, Changed: true, DockerHost: "tcp://127.0.0.1:2375"}); code != exitFailed ||
+		!strings.Contains(b.String(), "Run a container  FAIL") || !strings.Contains(b.String(), "1 check(s) failed.") || !strings.Contains(b.String(), "/mnt/c/") {
+		t.Fatalf("%d %s", code, b.String())
+	}
+	b.Reset()
+	pending := []model.WSLSetupStage{{Title: "docker-wsl-proxy", Detail: "not running"}}
+	if code := report(&b, o, wslsetup.Result{Checks: ok, Pending: pending}); code != exitToDo || !strings.Contains(b.String(), "docker-wsl-proxy: not running") {
+		t.Fatalf("%d %s", code, b.String())
 	}
 }

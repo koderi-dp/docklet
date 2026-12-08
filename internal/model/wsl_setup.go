@@ -56,3 +56,10 @@ type WSLSetupPlan struct {
 	NothingToDo bool            `json:"nothingToDo"`          // every stage is done or skipped
 	DockerHost  string          `json:"dockerHost,omitempty"` // value DOCKER_HOST has when the setup is finished; empty when it is left alone
 }
+
+// WSLSetupCheck is one line of the verification at the end of the setup.
+type WSLSetupCheck struct {
+	Check  string `json:"check"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}

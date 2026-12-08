@@ -266,7 +266,9 @@ func proxyStage(f Facts, o model.WSLSetupOptions) model.WSLSetupStage {
 		st.Input = want
 		s.Steps = append(s.Steps, st)
 	}
-	if !f.ProxyRunning || reinstall { // installing stops the running copy
+	// Installing stops the running copy; a changed login entry means the running copy
+	// serves another distribution or path.
+	if !f.ProxyRunning || reinstall || (f.RunProxy != "" && f.RunProxy != ProxyRunValue(f.Dirs, o.Distro)) {
 		s.Steps = append(s.Steps, step("Start docker-wsl-proxy", "It serves "+pipe+" and turns C:\\... bind mount paths into /mnt/c/...",
 			"conhost.exe --headless "+winQuote(exe)+" --distro "+o.Distro))
 	}

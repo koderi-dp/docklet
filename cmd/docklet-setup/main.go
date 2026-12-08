@@ -184,21 +184,56 @@ func setup(ctx context.Context, host wslsetup.Host, ex wsldocker.Exec, c config,
 		}
 		return exitFailed
 	}
+	return report(out, c.opts, res)
+}
+
+// report prints the result table and the closing hints and returns the exit code.
+func report(out io.Writer, o model.WSLSetupOptions, res wslsetup.Result) int {
+	fmt.Fprintln(out, "==> Summary")
+	width := len("Check")
+	for _, ck := range res.Checks {
+		if len(ck.Check) > width {
+			width = len(ck.Check)
+		}
+	}
+	fmt.Fprintf(out, "    %-*s  %-6s  %s\n", width, "Check", "Result", "Detail")
+	failed := 0
+	for _, ck := range res.Checks {
+		state := "ok"
+		if !ck.OK {
+			state, failed = "FAIL", failed+1
+		}
+		fmt.Fprintf(out, "    %-*s  %-6s  %s\n", width, ck.Check, state, ck.Detail)
+	}
+	fmt.Fprintln(out)
+	if res.Changed {
+		if o.LinuxUser != "" {
+			fmt.Fprintf(out, "This program does not set a password for the Linux user '%s'. To use sudo, set one with:\n    wsl -d %s -u root passwd %s\n", o.LinuxUser, o.Distro, o.LinuxUser)
+		}
+		fmt.Fprintln(out, "Open a NEW terminal so DOCKER_HOST and PATH are picked up.")
+		if res.DockerHost == wslsetup.PipeHost {
+			fmt.Fprintln(out, `Bind mounts of Windows folders (C:\..., ./relative in Compose) work through docker-wsl-proxy.`)
+		} else {
+			fmt.Fprintln(out, `Bind mounts of Windows folders must be written as /mnt/c/... (C:\... is rejected by the engine).`)
+		}
+		fmt.Fprintln(out)
+	}
 	if len(res.Pending) > 0 {
-		// The Windows side (command-line tools, proxy, DOCKER_HOST, autostart) is not carried out yet.
-		fmt.Fprintln(out, "Docker Engine is set up. This version does not do the following yet:")
+		fmt.Fprintln(out, "Still to do:")
 		for _, s := range res.Pending {
 			fmt.Fprintf(out, "    %s: %s\n", s.Title, s.Detail)
 		}
 		fmt.Fprintf(out, "Run %s -Check to see the steps.\n", programName)
-		return exitToDo
 	}
-	if res.Changed {
-		fmt.Fprintln(out, "Setup finished.")
-		if c.opts.LinuxUser != "" {
-			fmt.Fprintf(out, "No password is set for the Linux user '%s'. To use sudo, set one with:\n    wsl -d %s -u root passwd %s\n", c.opts.LinuxUser, c.opts.Distro, c.opts.LinuxUser)
-		}
-	} else {
+	switch {
+	case failed > 0:
+		fmt.Fprintf(out, "%d check(s) failed.\n", failed)
+		return exitFailed
+	case len(res.Pending) > 0:
+		return exitToDo
+	case res.Changed:
+		fmt.Fprintln(out, "Setup finished. All checks passed.")
+	default:
 		fmt.Fprintln(out, "Everything was already configured. Nothing was changed.")
 	}
 	return exitOK

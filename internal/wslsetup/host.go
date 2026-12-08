@@ -45,4 +45,20 @@ type Host interface {
 	RunElevated(ctx context.Context, exe string, args []string) (exit int, err error)
 	// CreateFile writes a new file and fails when the file already exists.
 	CreateFile(path string, data []byte) error
+	// WriteFile writes a file, replacing one that exists.
+	WriteFile(path string, data []byte) error
+	MkdirAll(path string) error
+	RemoveAll(path string) error
+	// RunEnv is Run with extra environment variables ("NAME=value") for the program.
+	RunEnv(ctx context.Context, env []string, exe string, args []string, onLine func(string)) (exit int, err error)
+	SetRunKey(name, value string) error
+	DeleteRunKey(name string) error
+	// SetUserEnv stores a user environment variable and tells running programs about it.
+	SetUserEnv(name, value string) error
+	// KillProcess stops every process with this image name; none running is not an error.
+	KillProcess(image string) error
+	// StartDetached starts a program without a window that keeps running after this one ends.
+	StartDetached(exe string, args []string) error
+	// Fetch downloads an https address into memory and fails when it is larger than max bytes.
+	Fetch(ctx context.Context, url string, max int64) ([]byte, error)
 }
