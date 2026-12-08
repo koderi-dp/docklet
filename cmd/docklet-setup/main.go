@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -144,25 +145,63 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	case c.version:
 		fmt.Fprintln(out, programName+" "+version.Version)
 		return exitOK
-	case !c.check:
-		fmt.Fprintf(errOut, "%s: this version can only report what would be done. Run it with -Check.\n", programName)
-		return exitUsage
 	}
 	host, err := wslsetup.NewHost()
 	if err != nil {
 		fmt.Fprintf(errOut, "%s: %v\n", programName, err)
 		return exitFailed
 	}
-	plan := wslsetup.BuildPlan(wslsetup.Inspect(ctx, host, wsldocker.NewExec(), c.opts), c.opts)
-	if ctx.Err() != nil {
-		fmt.Fprintf(errOut, "%s: interrupted\n", programName)
+	return setup(ctx, host, wsldocker.NewExec(), c, out, errOut)
+}
+
+// setup reports (with -Check) or carries out the setup and returns the exit code.
+func setup(ctx context.Context, host wslsetup.Host, ex wsldocker.Exec, c config, out, errOut io.Writer) int {
+	if c.check {
+		plan := wslsetup.BuildPlan(wslsetup.Inspect(ctx, host, ex, c.opts), c.opts)
+		if ctx.Err() != nil {
+			fmt.Fprintf(errOut, "%s: interrupted\n", programName)
+			return exitFailed
+		}
+		printPlan(out, plan)
+		if plan.NothingToDo {
+			return exitOK
+		}
+		return exitToDo
+	}
+	res, err := wslsetup.Run(ctx, host, ex, c.opts, wslsetup.Reporter{
+		Stage: func(title string) { fmt.Fprintf(out, "\n==> %s\n", title) },
+		Log:   func(line string) { fmt.Fprintf(out, "    %s\n", line) },
+	})
+	fmt.Fprintln(out)
+	switch {
+	case errors.Is(err, wslsetup.ErrRebootRequired):
+		fmt.Fprintln(out, "WSL was installed. RESTART WINDOWS, then run this program again to continue.")
+		return exitReboot
+	case err != nil:
+		fmt.Fprintf(errOut, "%s: %v\n", programName, err)
+		if res.Changed {
+			fmt.Fprintln(errOut, "What was done before the failure is left in place. Running the program again continues from there.")
+		}
 		return exitFailed
 	}
-	printPlan(out, plan)
-	if plan.NothingToDo {
-		return exitOK
+	if len(res.Pending) > 0 {
+		// The Windows side (command-line tools, proxy, DOCKER_HOST, autostart) is not carried out yet.
+		fmt.Fprintln(out, "Docker Engine is set up. This version does not do the following yet:")
+		for _, s := range res.Pending {
+			fmt.Fprintf(out, "    %s: %s\n", s.Title, s.Detail)
+		}
+		fmt.Fprintf(out, "Run %s -Check to see the steps.\n", programName)
+		return exitToDo
 	}
-	return exitToDo
+	if res.Changed {
+		fmt.Fprintln(out, "Setup finished.")
+		if c.opts.LinuxUser != "" {
+			fmt.Fprintf(out, "No password is set for the Linux user '%s'. To use sudo, set one with:\n    wsl -d %s -u root passwd %s\n", c.opts.LinuxUser, c.opts.Distro, c.opts.LinuxUser)
+		}
+	} else {
+		fmt.Fprintln(out, "Everything was already configured. Nothing was changed.")
+	}
+	return exitOK
 }
 
 func main() {

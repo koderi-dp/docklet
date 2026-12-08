@@ -27,11 +27,36 @@ type fakeHost struct {
 	ports   map[int]bool
 	arch    string
 	ran     []string
+
+	admin    bool
+	elevated []string // programs run through RunElevated
+	elevExit int
+	elevErr  error
+	onRun    func(key string) // called before a program "runs", to change what later calls see
+}
+
+func (h *fakeHost) IsAdmin() bool { return h.admin }
+func (h *fakeHost) RunElevated(_ context.Context, exe string, args []string) (int, error) {
+	h.elevated = append(h.elevated, strings.Join(append([]string{exe}, args...), " "))
+	return h.elevExit, h.elevErr
+}
+func (h *fakeHost) CreateFile(p string, data []byte) error {
+	if _, ok := h.files[p]; ok {
+		return fs.ErrExist
+	}
+	if h.files == nil {
+		h.files = map[string]string{}
+	}
+	h.files[p] = string(data)
+	return nil
 }
 
 func (h *fakeHost) Run(_ context.Context, exe string, args []string, onLine func(string)) (int, error) {
 	key := strings.Join(append([]string{exe}, args...), " ")
 	h.ran = append(h.ran, key)
+	if h.onRun != nil {
+		h.onRun(key)
+	}
 	for _, l := range h.out[key] {
 		onLine(l)
 	}

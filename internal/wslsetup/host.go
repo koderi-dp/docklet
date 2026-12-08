@@ -1,6 +1,9 @@
 package wslsetup
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Dirs are the Windows folders the setup works in.
 type Dirs struct {
@@ -8,8 +11,12 @@ type Dirs struct {
 	LocalAppData string
 }
 
-// Host is the only door to Windows, so tests can replace it. Every method here is
-// read-only.
+// ErrElevationDeclined is returned by RunElevated when the user said no to the
+// administrator prompt.
+var ErrElevationDeclined = errors.New("administrator rights were not given")
+
+// Host is the only door to Windows, so tests can replace it. Inspect uses only the
+// reading methods; the three at the end are the ones that change something.
 type Host interface {
 	// Run runs a program without a window and reports each output line. exit is the
 	// program's exit code; err is set only when it could not be run at all.
@@ -30,4 +37,12 @@ type Host interface {
 	// Arch is the computer's architecture, amd64 or arm64.
 	Arch() string
 	Dirs() Dirs
+
+	// IsAdmin says whether this program already runs with administrator rights.
+	IsAdmin() bool
+	// RunElevated runs a program with administrator rights (Windows asks the user)
+	// in a window of its own and waits for it. Its output cannot be read.
+	RunElevated(ctx context.Context, exe string, args []string) (exit int, err error)
+	// CreateFile writes a new file and fails when the file already exists.
+	CreateFile(path string, data []byte) error
 }

@@ -30,6 +30,15 @@ tasks:
       # Default to CGO_ENABLED=0 if not explicitly set
       CGO_ENABLED: '{{.CGO_ENABLED | default "0"}}'
 
+  build:setup:
+    summary: Builds docklet-setup.exe, the command-line Docker-in-WSL setup (a console program, no frontend)
+    cmds:
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -X docklet/internal/version.Version={{.VERSION}}" -o "{{.BIN_DIR}}/docklet-setup.exe" ./cmd/docklet-setup
+    env:
+      GOOS: windows
+      CGO_ENABLED: "0"
+      GOARCH: '{{.ARCH | default ARCH}}'
+
   build:native:
     summary: Builds the application using native Go cross-compilation
     internal: true

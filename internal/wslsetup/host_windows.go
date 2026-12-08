@@ -145,3 +145,88 @@ func (winHost) Arch() string {
 }
 
 func (h winHost) Dirs() Dirs { return h.dirs }
+
+func (winHost) IsAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+func (winHost) CreateFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// shellExecuteInfo is SHELLEXECUTEINFOW. x/sys/windows only has ShellExecute, which
+// gives no process handle to wait on.
+type shellExecuteInfo struct {
+	size       uint32
+	mask       uint32
+	hwnd       uintptr
+	verb       *uint16
+	file       *uint16
+	parameters *uint16
+	directory  *uint16
+	show       int32
+	instApp    uintptr
+	idList     uintptr
+	class      *uint16
+	keyClass   uintptr
+	hotKey     uint32
+	iconOrMon  uintptr
+	process    windows.Handle
+}
+
+var shellExecuteEx = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
+
+func (winHost) RunElevated(ctx context.Context, exe string, args []string) (int, error) {
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = windows.EscapeArg(a)
+	}
+	verb, _ := windows.UTF16PtrFromString("runas")
+	file, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return -1, err
+	}
+	params, err := windows.UTF16PtrFromString(strings.Join(quoted, " "))
+	if err != nil {
+		return -1, err
+	}
+	const (
+		seeMaskNoCloseProcess = 0x00000040
+		swShowNormal          = 1
+	)
+	info := shellExecuteInfo{mask: seeMaskNoCloseProcess, verb: verb, file: file, parameters: params, show: swShowNormal}
+	info.size = uint32(unsafe.Sizeof(info))
+	if ok, _, callErr := shellExecuteEx.Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
+		if errors.Is(callErr, windows.ERROR_CANCELLED) {
+			return -1, ErrElevationDeclined
+		}
+		return -1, callErr
+	}
+	if info.process == 0 {
+		return -1, errors.New("the elevated program could not be followed")
+	}
+	defer windows.CloseHandle(info.process)
+	for {
+		ev, err := windows.WaitForSingleObject(info.process, 500)
+		if err != nil {
+			return -1, err
+		}
+		if ev == windows.WAIT_OBJECT_0 {
+			break
+		}
+		if ctx.Err() != nil { // the elevated program cannot be stopped from here
+			return -1, ctx.Err()
+		}
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(info.process, &code); err != nil {
+		return -1, err
+	}
+	return int(code), nil
+}
