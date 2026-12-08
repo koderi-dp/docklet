@@ -56,12 +56,22 @@ type runner struct {
 // does only what is still missing, so a second run changes nothing. It stops at the
 // first failure and rolls nothing back. o must have been through Normalize.
 func Run(ctx context.Context, h Host, ex wsldocker.Exec, o model.WSLSetupOptions, rep Reporter) (Result, error) {
+	return RunStages(ctx, h, ex, o, nil, rep)
+}
+
+// RunStages is Run for the named stages only; no names means all of them. The
+// verification runs when it is named too. Result.Pending covers the named stages.
+func RunStages(ctx context.Context, h Host, ex wsldocker.Exec, o model.WSLSetupOptions, only []string, rep Reporter) (Result, error) {
+	want := func(id string) bool { return len(only) == 0 || contains(only, id) }
 	r := runner{h: h, ex: ex, o: o, log: rep.Log}
 	if r.log == nil {
 		r.log = func(string) {}
 	}
 	var res Result
 	for _, id := range appliedStages {
+		if !want(id) {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
@@ -100,10 +110,12 @@ func Run(ctx context.Context, h Host, ex wsldocker.Exec, o model.WSLSetupOptions
 			return res, fmt.Errorf("%s: %w", st.Title, err)
 		}
 	}
-	if rep.Stage != nil {
-		rep.Stage("Verification")
+	if want(model.WSLStageVerify) {
+		if rep.Stage != nil {
+			rep.Stage("Verification")
+		}
+		res.Checks = r.verify(ctx, res.Changed)
 	}
-	res.Checks = r.verify(ctx, res.Changed)
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
@@ -111,11 +123,30 @@ func Run(ctx context.Context, h Host, ex wsldocker.Exec, o model.WSLSetupOptions
 	res.DockerHost = last.DockerHost
 	final := BuildPlan(last, o)
 	for _, st := range final.Stages {
-		if st.ID != model.WSLStageVerify && (st.State == model.WSLSetupTodo || st.State == model.WSLSetupBlocked) {
+		if st.ID != model.WSLStageVerify && want(st.ID) && (st.State == model.WSLSetupTodo || st.State == model.WSLSetupBlocked) {
 			res.Pending = append(res.Pending, st)
 		}
 	}
 	return res, nil
+}
+
+// Subset keeps the named stages of a plan and says whether those have nothing to do.
+func Subset(p model.WSLSetupPlan, only []string) model.WSLSetupPlan {
+	if len(only) == 0 {
+		return p
+	}
+	out := p
+	out.Stages, out.NothingToDo = []model.WSLSetupStage{}, true
+	for _, s := range p.Stages {
+		if !contains(only, s.ID) {
+			continue
+		}
+		out.Stages = append(out.Stages, s)
+		if s.State == model.WSLSetupTodo || s.State == model.WSLSetupBlocked {
+			out.NothingToDo = false
+		}
+	}
+	return out
 }
 
 func stageByID(p model.WSLSetupPlan, id string) model.WSLSetupStage {

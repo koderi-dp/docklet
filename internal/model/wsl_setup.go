@@ -55,6 +55,16 @@ type WSLSetupPlan struct {
 	Stages      []WSLSetupStage `json:"stages"`
 	NothingToDo bool            `json:"nothingToDo"`          // every stage is done or skipped
 	DockerHost  string          `json:"dockerHost,omitempty"` // value DOCKER_HOST has when the setup is finished; empty when it is left alone
+	// RebootPending: WSL was installed while this program ran and Windows has not restarted since.
+	RebootPending bool `json:"rebootPending"`
+}
+
+// WSLConfigFix is the change an existing .wslconfig would get, shown before it is made.
+type WSLConfigFix struct {
+	Path    string   `json:"path"`
+	Backup  string   `json:"backup"`  // where the file as it is now is kept
+	Changes []string `json:"changes"` // the lines that are set, each with its section; empty when nothing is missing
+	After   string   `json:"after"`   // the whole file after the change
 }
 
 // WSLSetupCheck is one line of the verification at the end of the setup.

@@ -4,16 +4,16 @@ import "strings"
 
 // EnableSystemd returns wsl.conf text with systemd=true in the [boot] section.
 // Other sections, keys and comments are kept; applying it twice changes nothing more.
-func EnableSystemd(conf string) string { return setConfKey(conf, "boot", "systemd", "true") }
+func EnableSystemd(conf string) string { return SetConfKey(conf, "boot", "systemd", "true") }
 
 // SetDefaultUser returns wsl.conf text with default=<user> in the [user] section,
 // keeping everything else. Applying it twice changes nothing more.
-func SetDefaultUser(conf, user string) string { return setConfKey(conf, "user", "default", user) }
+func SetDefaultUser(conf, user string) string { return SetConfKey(conf, "user", "default", user) }
 
-// setConfKey sets key=value in [section] of wsl.conf text: an existing key is
+// SetConfKey sets key=value in [section] of wsl.conf or .wslconfig text (line ends become LF): an existing key is
 // replaced, a missing one is added after the last line of the section, and a
 // missing section is appended.
-func setConfKey(conf, section, key, value string) string {
+func SetConfKey(conf, section, key, value string) string {
 	entry := key + "=" + value
 	header := "[" + section + "]"
 	conf = strings.ReplaceAll(conf, "\r\n", "\n")
