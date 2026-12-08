@@ -279,7 +279,7 @@ func TestBuildPlan_FreshWSLListsEveryWindowsStep(t *testing.T) {
 	proxy := stage(t, p, model.WSLStageProxy)
 	wantProxy := "download https://github.com/koderi-dp/docker-wsl-proxy/releases/download/v0.1.1-koderi.2/docker-wsl-proxy-windows-arm64.zip\n" +
 		"set login entry DockerWslProxy\n" +
-		`conhost.exe --headless C:\Users\me\AppData\Local\Programs\docker-wsl-proxy\docker-wsl-proxy.exe --distro Debian`
+		`C:\Users\me\AppData\Local\Programs\docker-wsl-proxy\docker-wsl-proxy.exe --distro Debian`
 	if commands(proxy) != wantProxy || !strings.Contains(proxy.Steps[0].Why, ProxySHA256["arm64"]) {
 		t.Fatalf("%s\n%+v", commands(proxy), proxy.Steps[0])
 	}
@@ -406,20 +406,20 @@ func TestBuildPlan_ProxyIsLeftOutWhenThePipeBelongsToAnotherProgram(t *testing.T
 func TestBuildPlan_ProxyStepsCoverOnlyWhatDiffers(t *testing.T) {
 	f := configured()
 	f.ProxyRunning, f.PipeExists = false, false
-	if got := commands(stage(t, BuildPlan(f, scriptOptions()), model.WSLStageProxy)); !strings.HasPrefix(got, "conhost.exe --headless") || strings.Contains(got, "\n") {
+	if got := commands(stage(t, BuildPlan(f, scriptOptions()), model.WSLStageProxy)); !strings.HasSuffix(got, "docker-wsl-proxy.exe --distro Debian") || strings.Contains(got, "conhost") || strings.Contains(got, "\n") {
 		t.Fatalf("only a start is needed: %s", got)
 	}
 	f = configured()
 	f.ProxyInstalled = "docker-wsl-proxy 0.1.1-koderi.1"
 	s := stage(t, BuildPlan(f, scriptOptions()), model.WSLStageProxy)
-	if len(s.Steps) != 2 || !strings.HasPrefix(s.Steps[0].Command, "download ") || !strings.HasPrefix(s.Steps[1].Command, "conhost.exe") {
+	if len(s.Steps) != 2 || !strings.HasPrefix(s.Steps[0].Command, "download ") || !strings.HasSuffix(s.Steps[1].Command, "docker-wsl-proxy.exe --distro Debian") {
 		t.Fatalf("another version is replaced and started again: %s", commands(s))
 	}
 	f = configured()
 	f.RunProxy = `conhost.exe --headless "C:\old\docker-wsl-proxy.exe"`
 	// A changed login entry means the running copy serves another distribution or path: it is started again.
 	s = stage(t, BuildPlan(f, scriptOptions()), model.WSLStageProxy)
-	if len(s.Steps) != 2 || s.Steps[0].Command != "set login entry DockerWslProxy" || !strings.HasPrefix(s.Steps[1].Command, "conhost.exe") {
+	if len(s.Steps) != 2 || s.Steps[0].Command != "set login entry DockerWslProxy" || !strings.HasSuffix(s.Steps[1].Command, "docker-wsl-proxy.exe --distro Debian") {
 		t.Fatalf("%s", commands(s))
 	}
 }

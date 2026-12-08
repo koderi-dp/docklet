@@ -158,7 +158,10 @@ func (r runner) installProxy(ctx context.Context, f Facts) (bool, error) {
 	}
 
 	if !f.ProxyRunning || restart {
-		if err := r.h.StartDetached("conhost.exe", []string{"--headless", exe, "--distro", r.o.Distro}); err != nil {
+		// Started directly, not through conhost as the login entry does: conhost
+		// --headless takes this process's redirected standard handles for its
+		// terminal and exits without starting anything.
+		if err := r.h.StartDetached(exe, []string{"--distro", r.o.Distro}); err != nil {
 			return changed, fmt.Errorf("starting docker-wsl-proxy: %w", err)
 		}
 		changed = true

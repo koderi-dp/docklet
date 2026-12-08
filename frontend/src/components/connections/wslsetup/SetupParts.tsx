@@ -72,6 +72,8 @@ export function StageList({ plan, fetching, onChanged }: { plan: WSLSetupPlan; f
   );
 }
 
+const withoutVerify = (stages: string[]) => stages.filter((s) => s !== "verify");
+
 interface RunProps {
   op: Operation;
   /** What was asked for: after the run the same question says what is true now. */
@@ -97,7 +99,8 @@ export function SetupRun({ op, options, stages, runningTitle, doneText, doneLabe
   const running = op.status === OperationStatus.OpRunning;
   const succeeded = op.status === OperationStatus.OpSucceeded;
   // After the run the plan says what is true now: finished, or waiting for the restart.
-  const plan = useSetupPlan(options, stages, !running);
+  // Without the verification: it has just run, and with the tests asked for it would always read "to do".
+  const plan = useSetupPlan(options, withoutVerify(stages), !running);
   useEffect(() => {
     if (!running) void qc.invalidateQueries({ queryKey: ["wsl-setup-plan"] });
   }, [running, qc]);

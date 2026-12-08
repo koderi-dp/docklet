@@ -316,8 +316,10 @@ func (winHost) KillProcess(image string) error {
 
 func (winHost) StartDetached(exe string, args []string) error {
 	cmd := exec.Command(exe, args...)
-	const detachedProcess, newProcessGroup = 0x00000008, 0x00000200
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachedProcess | newProcessGroup}
+	// A console of its own without a window: the programs it starts (wsl.exe)
+	// share it instead of each opening a window.
+	const createNoWindow, newProcessGroup = 0x08000000, 0x00000200
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow | newProcessGroup}
 	if err := cmd.Start(); err != nil {
 		return err
 	}

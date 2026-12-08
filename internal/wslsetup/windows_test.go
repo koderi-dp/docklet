@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"docklet/internal/model"
 	"encoding/hex"
 	"encoding/json"
 	"strings"
@@ -79,7 +80,7 @@ func TestRun_FreshWSLIsSetUpCompletelyAndASecondRunChangesNothing(t *testing.T) 
 	}
 	wantMuts := []string{
 		"fetch " + ProxyURL("amd64"), "write " + proxyExe, "runkey DockerWslProxy",
-		`start conhost.exe --headless ` + proxyExe + ` --distro Debian`,
+		`start ` + proxyExe + ` --distro Debian`,
 		"env DOCKER_HOST=" + PipeHost, `write C:\Users\me\.docker\config.json`, "runkey WslDockerEngine",
 	}
 	if strings.Join(h.muts[:len(wantMuts)], "|") != strings.Join(wantMuts, "|") {
@@ -155,7 +156,7 @@ func TestRun_ProxyThatDoesNotOpenItsPipeLeavesDockerHostOnTCP(t *testing.T) {
 	if err != nil || res.DockerHost != "tcp://127.0.0.1:2375" || res.Failed() {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if got := strings.Join(h.muts, "|"); got != "start conhost.exe --headless "+proxyExe+" --distro Debian|env DOCKER_HOST=tcp://127.0.0.1:2375" {
+	if got := strings.Join(h.muts, "|"); got != "start "+proxyExe+" --distro Debian|env DOCKER_HOST=tcp://127.0.0.1:2375" {
 		t.Fatalf("%s", got)
 	}
 	if !strings.Contains(strings.Join(log, "\n"), "did not open") {
@@ -259,6 +260,24 @@ func TestAddPluginDir_KeepsOtherKeysAndIsIdempotent(t *testing.T) {
 	for _, bad := range []string{"{not json", `{"cliPluginsExtraDirs":"C:\\a"}`, `[]`} {
 		if _, _, err := AddPluginDir([]byte(bad), `C:\b`); err == nil {
 			t.Errorf("%q must be refused, not overwritten", bad)
+		}
+	}
+}
+
+// Without a pipe of its own and without a TCP port DOCKER_HOST is left alone. The
+// checks must then ask docker with no DOCKER_HOST at all, as a new terminal would,
+// and not with one this program inherited from wherever it was started.
+func TestVerify_WithoutADockerHostAsksWithAnEmptyOne(t *testing.T) {
+	h := configuredHost()
+	h.env, h.runKeys, h.ports = nil, nil, nil
+	o, _ := Normalize(model.WSLSetupOptions{NoProxy: true, NoAutostart: true, NoWSLConfig: true, SkipSmokeTest: true})
+	res, _, err := runSetup(h, &distroExec{provisioned: true}, o)
+	if err != nil || len(res.Checks) == 0 || len(h.envs) == 0 {
+		t.Fatalf("%v %+v %v", err, res, h.envs)
+	}
+	for _, e := range h.envs {
+		if e != "DOCKER_HOST=" {
+			t.Fatalf("docker was asked with %q", e)
 		}
 	}
 }

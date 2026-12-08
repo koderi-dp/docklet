@@ -33,10 +33,9 @@ func (v *verifier) add(name string, ok bool, detail string) {
 func (v *verifier) run(ctx context.Context, args ...string) (lines []string, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
-	var env []string
-	if v.host != "" {
-		env = []string{"DOCKER_HOST=" + v.host}
-	}
+	// Always set, also to nothing: the check must see what a new terminal sees, not
+	// a DOCKER_HOST this program happened to be started with.
+	env := []string{"DOCKER_HOST=" + v.host}
 	exit, err := v.r.h.RunEnv(ctx, env, v.docker, args, func(l string) {
 		if l = strings.TrimSpace(l); l != "" {
 			lines = append(lines, l)
